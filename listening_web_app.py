@@ -222,12 +222,12 @@ def parse_script_text(raw_text: str):
             voice = VOICE_FEMALE_2
             text = re.sub(r"^(問|問題|女2)[：:]\s*", "", line)
             is_question = True
-        elif re.match(r"^男[：:]", line):
+        elif re.match(r"^(男|男生|男1|男2)[：:]", line):
             voice = VOICE_MALE
-            text = re.sub(r"^男[：:]\s*", "", line)
-        elif re.match(r"^(女|女1)[：:]", line):
+            text = re.sub(r"^(男|男生|男1|男2)[：:]\s*", "", line)
+        elif re.match(r"^(女|女生|女1)[：:]", line):
             voice = VOICE_FEMALE_1
-            text = re.sub(r"^(女|女1)[：:]\s*", "", line)
+            text = re.sub(r"^(女|女生|女1)[：:]\s*", "", line)
         else:
             voice = VOICE_FEMALE_1
             text = line
@@ -243,17 +243,19 @@ def parse_script_text(raw_text: str):
 
 
 async def synthesize_one_segment(text: str, voice: str, rate: str, out_path: str):
-    """單句語音合成（含重試與備援聲線）"""
-    voices_to_try = [voice, voice, VOICE_FEMALE_1]
-    for attempt, current_voice in enumerate(voices_to_try, start=1):
+    """單句語音合成（嚴格鎖定指定聲線，絕不跨性別代唸，含多次重試機制）"""
+    max_attempts = 5
+    for attempt in range(1, max_attempts + 1):
         try:
-            communicate = edge_tts.Communicate(text=text, voice=current_voice, rate=rate)
+            communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
             await communicate.save(out_path)
+            if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+                raise RuntimeError("語音伺服器回傳空音檔，準備重試")
             return
         except Exception as e:
-            if attempt == len(voices_to_try):
-                raise e
-            await asyncio.sleep(1.2)
+            if attempt == max_attempts:
+                raise RuntimeError(f"語音合成失敗（已重試 {max_attempts} 次，堅持不替換聲線）：{e}")
+            await asyncio.sleep(1.2 * attempt)
 
 
 async def synthesize_all_to_bytes(steps, progress_bar, status_box) -> bytes:
@@ -292,7 +294,7 @@ async def synthesize_all_to_bytes(steps, progress_bar, status_box) -> bytes:
                 output_buffer.extend(generate_silence_mp3(pause))
 
             progress_bar.progress(idx / total)
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.35)
 
     return bytes(output_buffer)
 
